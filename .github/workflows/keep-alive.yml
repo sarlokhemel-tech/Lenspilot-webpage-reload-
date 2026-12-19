@@ -1,10 +1,39 @@
-name: Keep Space awake
+name: Keep Spaces awake
+
 on:
   schedule:
-    - cron: "17 */12 * * *"
-  workflow_dispatch:
+    - cron: "17 */6 * * *"      # every 6 hours (a Space sleeps after 48 hours without visits)
+  workflow_dispatch:             # "Run workflow" button
+  push:
+    paths: ["spaces.txt", ".github/workflows/keep-alive.yml"]
+
+permissions:
+  contents: read
+
 jobs:
   ping:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
-      - run: curl -fsS -m 90 --retry 3 --retry-delay 20 https://hemel24-lenspilotwebpage.hf.space/ -o /dev/null
+      - uses: actions/checkout@v4
+
+      - name: Ping every website in spaces.txt
+        run: |
+          echo "Trigger: ${{ github.event_name }} | Time: $(date -u '+%Y-%m-%d %H:%M:%S UTC')"
+          FAILED=0; TOTAL=0
+          while IFS= read -r URL || [ -n "$URL" ]; do
+            URL=$(echo "$URL" | tr -d '\r' | xargs)
+            case "$URL" in ""|\#*) continue;; esac
+            TOTAL=$((TOTAL+1)); OK=0
+            for i in 1 2 3 4 5; do
+              CODE=$(curl -sL -o /tmp/body.txt --max-time 120 -A "KeepAlive-GitHubAction" \
+                -H "X-Keepalive-Source: github-actions ${{ github.event_name }} run ${{ github.run_id }}" \
+                -w "%{http_code}" "$URL" || echo 000)
+              echo "$URL  attempt $i: HTTP $CODE"
+              case "$CODE" in 2*|3*) OK=1; break;; esac
+              sleep 20          # a sleeping Space needs a minute or two to wake up
+            done
+            if [ "$OK" = "1" ]; then echo "OK      $URL"; else echo "FAILED  $URL"; FAILED=$((FAILED+1)); fi
+          done < spaces.txt
+          echo "----"; echo "$TOTAL checked, $FAILED failed"
+          [ "$TOTAL" -gt 0 ] && [ "$FAILED" -eq 0 ]
